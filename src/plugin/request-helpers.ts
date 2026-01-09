@@ -101,6 +101,66 @@ function convertConstToEnum(schema: any): any {
 }
 
 /**
+ * Phase 1b-extra: Normalize enum values and types for Google Generative Language API.
+ *
+ * Google's API has strict requirements for enums in function declarations:
+ * 1. All enum values must be strings (not numbers or booleans)
+ * 2. Fields with enums must have type: "string"
+ *
+ * Without this normalization, the API returns errors like:
+ * - "Invalid value at '...enum[0]' (TYPE_STRING), 0"
+ * - "enum: only allowed for STRING type"
+ *
+ * @see https://github.com/google-gemini/gemini-cli/issues/4127 (integer enum support request)
+ * @see https://discuss.ai.google.dev/t/gemini-rejecting-enum-schema-zod-cannot-set-type-string/90681
+ *
+ * @example
+ * // Input:  { type: "integer", enum: [0, 1, 2] }
+ * // Output: { type: "string", enum: ["0", "1", "2"] }
+ */
+function normalizeEnumValues(schema: any): any {
+  if (!schema || typeof schema !== "object") {
+    return schema;
+  }
+
+  if (Array.isArray(schema)) {
+    return schema.map(item => normalizeEnumValues(item));
+  }
+
+  // Create a new object to avoid mutating the original
+  const result: any = {};
+  let hasEnum = false;
+
+  for (const [key, value] of Object.entries(schema)) {
+    if (key === "enum" && Array.isArray(value)) {
+      // Convert all enum values to strings (API requirement #1)
+      result[key] = value.map((v: any) => String(v));
+      hasEnum = true;
+    } else if (typeof value === "object" && value !== null) {
+      // Recursively process nested objects and arrays
+      result[key] = normalizeEnumValues(value);
+    } else {
+      // Copy primitive values as-is
+      result[key] = value;
+    }
+  }
+
+  // Enforce type: "string" for fields with enums (API requirement #2)
+  // The API rejects enums on non-string types with: "enum: only allowed for STRING type"
+  if (hasEnum) {
+    if (result.type && result.type !== "string") {
+      // Override numeric/boolean types to string
+      result.type = "string";
+    } else if (!result.type) {
+      // Ensure type is always set when enum is present
+      result.type = "string";
+    }
+  }
+
+  return result;
+}
+
+/**
  * Phase 1c: Adds enum hints to description.
  * { enum: ["a", "b", "c"] } → adds "(Allowed: a, b, c)" to description
  */
@@ -662,6 +722,7 @@ export function cleanJSONSchemaForAntigravity(schema: any): any {
   // Phase 1: Convert and add hints
   result = convertRefsToHints(result);
   result = convertConstToEnum(result);
+  result = normalizeEnumValues(result);
   result = addEnumHints(result);
   result = addAdditionalPropertiesHints(result);
   result = moveConstraintsToDescription(result);
@@ -670,6 +731,10 @@ export function cleanJSONSchemaForAntigravity(schema: any): any {
   result = mergeAllOf(result);
   result = flattenAnyOfOneOf(result);
   result = flattenTypeArrays(result);
+
+  // Phase 2b: Re-normalize enum values after flattening
+  // flattenAnyOfOneOf may create new enum arrays from anyOf/const that need normalization
+  result = normalizeEnumValues(result);
 
   // Phase 3: Cleanup
   result = removeUnsupportedKeywords(result);

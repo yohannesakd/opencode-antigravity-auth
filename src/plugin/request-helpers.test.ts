@@ -1793,3 +1793,68 @@ describe("recursivelyParseJsonStrings", () => {
     });
   });
 });
+
+describe("cleanJSONSchemaForAntigravity - numeric enum normalization", () => {
+  // Tests for fix: Google's Generative Language API requires enums to be strings
+  // See: https://github.com/google-gemini/gemini-cli/issues/4127
+
+  it("normalizes numeric enums created by anyOf flattening", () => {
+    // This is the actual bug case - anyOf with const values gets flattened to numeric enum
+    const schema = {
+      type: "object",
+      properties: {
+        max_depth: {
+          anyOf: [
+            { const: 0 },
+            { const: 1 },
+            { const: 2 },
+          ],
+          description: "Maximum depth level",
+        },
+      },
+    };
+
+    const result = cleanJSONSchemaForAntigravity(schema);
+
+    // After flattening, should have string type and string enum values
+    expect(result.properties.max_depth.type).toBe("string");
+    expect(result.properties.max_depth.enum).toEqual(["0", "1", "2"]);
+    expect(result.properties.max_depth.anyOf).toBeUndefined();
+  });
+
+  it("converts numeric enum values to strings and forces type", () => {
+    const schema = {
+      type: "object",
+      properties: {
+        priority: {
+          type: "number",
+          enum: [0, 1, 2],
+        },
+      },
+    };
+
+    const result = cleanJSONSchemaForAntigravity(schema);
+
+    // Type must be "string" and enum values must be strings
+    expect(result.properties.priority.type).toBe("string");
+    expect(result.properties.priority.enum).toEqual(["0", "1", "2"]);
+  });
+
+  it("preserves string enums unchanged", () => {
+    const schema = {
+      type: "object",
+      properties: {
+        format: {
+          type: "string",
+          enum: ["text", "markdown", "html"],
+        },
+      },
+    };
+
+    const result = cleanJSONSchemaForAntigravity(schema);
+
+    // String enums should remain unchanged
+    expect(result.properties.format.type).toBe("string");
+    expect(result.properties.format.enum).toEqual(["text", "markdown", "html"]);
+  });
+});

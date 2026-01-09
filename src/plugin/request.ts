@@ -1143,11 +1143,19 @@ export function prepareAntigravityRequest(
 
             // Gemini 3 API requires: [{functionDeclarations: [{name, description, parameters}, ...]}]
             const normalizedTools = requestPayload.tools as any[];
-            const geminiDeclarations = normalizedTools.map((tool: any) => ({
-              name: tool.name || tool.function?.name,
-              description: tool.description || tool.function?.description,
-              parameters: tool.parameters || tool.input_schema || tool.function?.parameters || tool.function?.input_schema,
-            }));
+            const geminiDeclarations = normalizedTools.map((tool: any) => {
+              const rawParameters = tool.parameters || tool.input_schema || tool.function?.parameters || tool.function?.input_schema;
+              // Clean the schema to ensure enum values are strings (required by Antigravity API)
+              const cleanedParameters = rawParameters && typeof rawParameters === 'object'
+                ? cleanJSONSchemaForAntigravity(rawParameters)
+                : rawParameters;
+
+              return {
+                name: tool.name || tool.function?.name,
+                description: tool.description || tool.function?.description,
+                parameters: cleanedParameters,
+              };
+            });
             requestPayload.tools = [{ functionDeclarations: geminiDeclarations }];
           }
 
